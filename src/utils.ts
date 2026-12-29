@@ -46,13 +46,31 @@ interface LocalizedStringsProps {
  * @param props - Object containing available language translations
  */
 export function getBestMatchingLanguage(language: string, props: LocalizedStringsProps): string {
-  // If an object with the passed language key exists return it
-  if (props[language]) return language;
+  return getLanguageFallbacks(language, props)[0] ?? Object.keys(props)[0];
+}
 
-  // if the string is composed try to find a match with only the first language identifiers (en-US --> en)
-  const idx = language.indexOf('-');
-  const auxLang = idx >= 0 ? language.substring(0, idx) : language;
-  return props[auxLang] ? auxLang : Object.keys(props)[0];
+/**
+ * Return the configured locale and its available parents, most specific first.
+ * Keep the spelling of the matching dictionary key.
+ */
+export function getLanguageFallbacks(language: string, props: LocalizedStringsProps): string[] {
+  const available = Object.keys(props);
+  const matches: string[] = [];
+  const parts = language.split('-');
+  // Remove the entire extension suffix (e.g. -u-nu-hani) in one step.
+  const extension = parts.findIndex((part, index) => index > 0 && part.length === 1);
+  while (parts.length) {
+    const candidate = parts.join('-');
+    const match = Object.prototype.hasOwnProperty.call(props, candidate)
+      ? candidate
+      : available.find(code => code.toLowerCase() === candidate.toLowerCase());
+    if (match !== undefined) matches.push(match);
+
+    if (extension > 0 && parts.length > extension) parts.length = extension;
+    else parts.pop();
+  }
+
+  return matches;
 }
 
 /**
@@ -66,6 +84,10 @@ export function validateTranslationKeys(translationKeys: string[]): void {
     '_language',
     '_defaultLanguage',
     '_defaultLanguageFirstLevelKeys',
+    '_translations',
+    '_opts',
+    '_availableLanguages',
+    '__proto__',
     '_props'
   ];
 

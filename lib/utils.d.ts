@@ -20,6 +20,11 @@ interface LocalizedStringsProps {
  */
 export declare function getBestMatchingLanguage(language: string, props: LocalizedStringsProps): string;
 /**
+ * Return the configured locale and its available parents, most specific first.
+ * Keep the spelling of the matching dictionary key.
+ */
+export declare function getLanguageFallbacks(language: string, props: LocalizedStringsProps): string[];
+/**
  * Check that the keys used in the provided strings object don't collide with existing property
  * already defined in the LocalizedStrings object
  * @param translationKeys - Array of translation keys to validate

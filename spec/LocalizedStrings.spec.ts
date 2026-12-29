@@ -117,6 +117,9 @@ describe('Main Library Functions', () => {
   it('Get string in a different language', () => {
     strings.setLanguage('it');
     expect(strings.getString('choice', 'en')).toBe('How to choose the egg');
+    expect(strings.getString('ratings.good', 'en')).toBe('good');
+    expect(strings.getLanguage()).toBe('it');
+    expect(strings.ratings.good).toBe('buono');
   });
 
   it('Switch to different props', () => {
@@ -198,4 +201,84 @@ describe('Main Library Functions', () => {
   });
 
 
+});
+
+describe('Locale fallback', () => {
+  const locale = 'zh-Hans-CN-bauddha-u-nu-hani';
+
+  function makeStrings(language = locale) {
+    return new LocalizedStrings({
+      en: { menu: { title: 'Menu', action: 'Open', help: 'Help' }, empty: 'default' },
+      zh: { menu: { title: '菜单', action: '打开' }, label: '$ref{menu.title} {0}' },
+      'zh-Hans': { menu: { action: '开启' }, onlyInScript: '简体' },
+      'zh-Hans-CN': { region: '中国' },
+      'zh-Hans-CN-bauddha': { variant: 'bauddha' },
+      [locale]: { menu: { title: '选单' }, empty: '' },
+    }, { customLanguageInterface: () => language, logsEnabled: false });
+  }
+
+  it('fills missing keys from each parent locale before using the default', () => {
+    const strings = makeStrings();
+    expect(strings.getLanguage()).toBe(locale);
+    expect(strings.variant).toBe('bauddha');
+    expect(strings.region).toBe('中国');
+    expect(strings.menu).toEqual({ title: '选单', action: '开启', help: 'Help' });
+    expect(strings.getString('menu.action')).toBe('开启');
+    expect(strings.getString('menu.help')).toBe('Help');
+    expect(strings.getString('menu.missing')).toBeNull();
+    expect(strings.formatString('label', '1')).toBe('选单 1');
+    expect(strings.empty).toBe('');
+    expect(strings.formatString('empty')).toBe('');
+    expect(strings.formatString('A$ref{empty}B')).toBe('AB');
+  });
+
+  it('skips absent locales and resolves explicit lookups without switching language', () => {
+    const strings = makeStrings('zh-hans-SG');
+    expect(strings.getLanguage()).toBe('zh-Hans');
+    expect(strings.getString('menu.title', 'zh-TW')).toBe('菜单');
+    expect(strings.getString('menu.action', locale)).toBe('开启');
+    expect(strings.getString('region', 'zh-Hans-CN-u-nu-hani')).toBe('中国');
+    expect(strings.getString('menu.help', 'de-AT')).toBe('Help');
+    expect(strings.getLanguage()).toBe('zh-Hans');
+    expect(strings.menu.title).toBe('菜单');
+  });
+
+  it('keeps source dictionaries and previous languages separate', () => {
+    const strings = makeStrings();
+    expect(strings.getContent()[locale].menu).toEqual({ title: '选单' });
+    strings.setLanguage('zh-TW');
+    expect(strings.menu.action).toBe('打开');
+    expect(strings.onlyInScript).toBeUndefined();
+    strings.setLanguage('fr');
+    expect(strings.getLanguage()).toBe('en');
+    expect(strings.menu.title).toBe('Menu');
+    expect(strings.label).toBeUndefined();
+    expect(strings.getAvailableLanguages()).toContain('zh');
+    strings.setContent({ it: { message: 'Ciao' } });
+    expect(strings.menu).toBeUndefined();
+    expect(strings.getString('message')).toBe('Ciao');
+    expect(strings.getAvailableLanguages()).toEqual(['it']);
+  });
+
+  it('logs only after exhausting the locale chain and honors warning options', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const strings = new LocalizedStrings({
+        en: { greeting: 'Hello', help: 'Help' },
+        it: { greeting: 'Ciao' },
+        'it-IT': {},
+      }, () => 'it-IT');
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('help'));
+      log.mockClear();
+      expect(strings.getString('greeting', 'it-CH')).toBe('Ciao');
+      expect(strings.getString('help', 'it-CH', true)).toBe('Help');
+      expect(makeStrings('de').getString('unknown')).toBeNull();
+      expect(log).not.toHaveBeenCalled();
+      expect(strings.getString('help', 'it-CH')).toBe('Help');
+      expect(log).toHaveBeenCalledTimes(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
 });
