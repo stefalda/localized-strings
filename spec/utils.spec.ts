@@ -57,3 +57,17 @@ describe('validateTranslationKeys', () => {
     ).toThrow();
   });
 });
+
+describe('getBestMatchingLanguage', () => {
+  it('matches a region without a script and preserves the configured spelling', () => {
+    const props = { fr: {}, en: {}, 'en-AU': {} };
+    expect(utils.getBestMatchingLanguage('en-au', props)).toBe('en-AU');
+    expect(utils.getBestMatchingLanguage('en-NZ', props)).toBe('en');
+    expect(utils.getBestMatchingLanguage('de', props)).toBe('fr');
+  });
+
+  it('drops the entire extension before looking for a parent locale', () => {
+    const props = { en: {}, zh: {}, 'zh-Hans': {}, 'zh-Hans-u-nu': {} };
+    expect(utils.getBestMatchingLanguage('zh-Hans-u-nu-hani', props)).toBe('zh-Hans');
+  });
+});

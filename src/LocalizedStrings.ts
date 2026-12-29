@@ -4,6 +4,10 @@ import * as utils from "./utils";
 const placeholderReplaceRegex = /(\{[\d|\w]+\})/;
 const placeholderReferenceRegex = /(\$ref\{[\w|.]+\})/;
 
+function isTranslationGroup(value: unknown): value is Record<string, any> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 // Define interfaces for props and options
 export interface LocalizedStringsProps {
   [language: string]: {
@@ -23,9 +27,9 @@ class LocalizedStringsImpl {
   private _interfaceLanguage: string;
   private _language: string;
   private _defaultLanguage!: string;
-  private _defaultLanguageFirstLevelKeys!: string[];
+  private _translations: Record<string, any> = {};
   private _props!: LocalizedStringsProps;
-  private _availableLanguages?: string[];
+  private _availableLanguages!: string[];
   [key: string]: any;
 
   /**
@@ -57,24 +61,17 @@ class LocalizedStringsImpl {
    * Set the strings objects based on the parameter passed in the constructor
    */
   setContent(props: LocalizedStringsProps): void {
-    const [defaultLang] = Object.keys(props);
-    this._defaultLanguage = defaultLang;
-    this._defaultLanguageFirstLevelKeys = [];
+    for (const translations of Object.values(props)) {
+      utils.validateTranslationKeys(Object.keys(translations));
+    }
+    this._availableLanguages = Object.keys(props);
+    this._defaultLanguage = this._availableLanguages[0];
     this._props = props;
-
-    utils.validateTranslationKeys(Object.keys(props[this._defaultLanguage]));
-
-    Object.keys(this._props[this._defaultLanguage]).forEach(key => {
-      if (typeof this._props[this._defaultLanguage][key] === "string") {
-        this._defaultLanguageFirstLevelKeys.push(key);
-      }
-    });
-
-    this.setLanguage(this._interfaceLanguage);
 
     if (this._opts.pseudo) {
       this._pseudoAllValues(this._props);
     }
+    this.setLanguage(this._interfaceLanguage);
   }
 
   /**
@@ -115,48 +112,43 @@ class LocalizedStringsImpl {
    * independently from the interface one
    */
   setLanguage(language: string): void {
-    const bestLanguage = utils.getBestMatchingLanguage(language, this._props);
-    const defaultLanguage = Object.keys(this._props)[0];
-    this._language = bestLanguage;
+    const languages = utils.getLanguageFallbacks(language, this._props);
+    this._language = languages[0] ?? this._defaultLanguage;
 
-    if (this._props[bestLanguage]) {
-      // Delete default property values to identify missing translations
-      for (const key of this._defaultLanguageFirstLevelKeys) {
-        delete this[key];
-      }
-
-      let localizedStrings = { ...this._props[this._language] };
-      Object.keys(localizedStrings).forEach(key => {
-        this[key] = localizedStrings[key];
-      });
-
-      if (defaultLanguage !== this._language) {
-        localizedStrings = this._props[defaultLanguage];
-        this._fallbackValues(localizedStrings, this);
-      }
+    for (const key of Object.keys(this._translations)) delete this[key];
+    this._translations = {};
+    for (const code of languages) {
+      this._fallbackValues(this._props[code], this._translations);
     }
+    if (!languages.includes(this._defaultLanguage)) {
+      if (!languages.length && this._opts.logsEnabled) {
+        console.log(`No localization found for language '${language}', using '${this._defaultLanguage}'`);
+      }
+      this._fallbackValues(this._props[this._defaultLanguage], this._translations, languages.length > 0);
+    }
+    Object.assign(this, this._translations);
   }
 
-  /**
-   * Load fallback values for missing translations
-   */
-  private _fallbackValues(defaultStrings: { [key: string]: any }, strings: { [key: string]: any }): void {
-    Object.keys(defaultStrings).forEach(key => {
-      if (
-        Object.prototype.hasOwnProperty.call(defaultStrings, key) &&
-        !strings[key] &&
-        strings[key] !== ""
-      ) {
-        strings[key] = defaultStrings[key];
-        if (this._opts.logsEnabled) {
+  /** Fill only missing keys, without writing inherited values into the input dictionaries. */
+  private _fallbackValues(source: Record<string, any>, target: Record<string, any>, warn = false): void {
+    for (const [key, value] of Object.entries(source)) {
+      if (value === undefined) continue;
+      if (!Object.prototype.hasOwnProperty.call(target, key)) {
+        // Define an own key even when the name also exists on Object.prototype.
+        Object.defineProperty(target, key, {
+          value: isTranslationGroup(value) ? {} : value,
+          enumerable: true, writable: true, configurable: true,
+        });
+        if (warn && this._opts.logsEnabled && !isTranslationGroup(value)) {
           console.log(
             `🚧 👷 key '${key}' not found in localizedStrings for language ${this._language} 🚧`
           );
         }
-      } else if (typeof strings[key] !== "string") {
-        this._fallbackValues(defaultStrings[key], strings[key]);
       }
-    });
+      if (isTranslationGroup(value) && isTranslationGroup(target[key])) {
+        this._fallbackValues(value, target[key], warn);
+      }
+    }
   }
 
   getLanguage(): string {
@@ -168,16 +160,13 @@ class LocalizedStringsImpl {
   }
 
   getAvailableLanguages(): string[] {
-    if (!this._availableLanguages) {
-      this._availableLanguages = Object.keys(this._props);
-    }
     return this._availableLanguages;
   }
 
   formatString(str: string, ...valuesForPlaceholders: any[]): string | any[] {
     let input = str || "";
     if (typeof input === "string") {
-      input = this.getString(str, null, true) || input;
+      input = this.getString(str, null, true) ?? input;
     }
 
     const ref = input
@@ -187,7 +176,7 @@ class LocalizedStringsImpl {
         if (textPart.match(placeholderReferenceRegex)) {
           const matchedKey = textPart.slice(5, -1);
           const referenceValue = this.getString(matchedKey);
-          if (referenceValue) return referenceValue;
+          if (referenceValue !== null) return referenceValue;
           if (this._opts.logsEnabled) {
             console.log(
               `No Localization ref found for '${textPart}' in string '${str}'`
@@ -219,23 +208,34 @@ class LocalizedStringsImpl {
   }
 
   getString(key: string, language?: string | null, omitWarning = false): string | null {
-    try {
-      let current = this._props[language || this._language];
-      const paths = key.split(".");
+    if (typeof key !== "string") return null;
+    const paths = key.split(".");
+    const lookup = (translations: Record<string, any>): string | undefined => {
+      let current: any = translations;
       for (const path of paths) {
-        if (current[path] === undefined) {
-          throw new Error(path);
-        }
+        if (current == null || !Object.prototype.hasOwnProperty.call(current, path)) return;
         current = current[path];
       }
-      return current as any;
-    } catch (ex: any) {
-      if (!omitWarning && this._opts.logsEnabled) {
-        console.log(
-          `No localization found for key '${key}' and language '${language}', failed on ${ex.message}`
-        );
+      return current;
+    };
+
+    const warn = !omitWarning && this._opts.logsEnabled;
+    if (language) {
+      for (const code of utils.getLanguageFallbacks(language, this._props)) {
+        const value = lookup(this._props[code]);
+        if (value !== undefined) return value;
       }
+      const value = lookup(this._props[this._defaultLanguage]);
+      if (value !== undefined) {
+        if (warn) console.log(`Key '${key}' not found for '${language}', using '${this._defaultLanguage}'`);
+        return value;
+      }
+    } else {
+      const value = lookup(this._translations);
+      if (value !== undefined) return value;
     }
+
+    if (warn) console.log(`No localization found for key '${key}' and language '${language || this._language}'`);
     return null;
   }
 

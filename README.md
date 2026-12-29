@@ -8,9 +8,8 @@ libraries.
 
 ## How it works
 
-The library uses the current interface language, then it loads and displays the
-strings matching the current interface locale or the default language (the first
-one if a match is not found) if a specific localization can't be found.
+The library uses the current interface locale. For each missing translation it
+tries less specific locales, then the first language in your strings object.
 
 It's possible to force a language different from the interface one.
 
@@ -80,9 +79,29 @@ console.log("Missing: " + strings.fridge.cabinet.toast);
 console.log("Missing:" + strings.getString("fridge.cabinet.toast"));
 ```
 
-The first language is considered the default one, so if a translation is missing
-for the selected language, the default one is shown and a line is written to the
-log as a reminder.
+#### Look up a string in another language
+
+Pass a locale as the second argument to `getString` to translate one key without
+changing the displayed language.
+
+```js
+strings.setLanguage("en");
+strings.getString("fridge.milk", "it-IT"); // "Latte" from it
+strings.getLanguage(); // "en"
+strings.fridge.milk; // "Milk"
+```
+
+#### Locale fallback
+
+For example, a request for `zh-Hans-CN-bauddha-u-nu-hani` tries the full
+locale, then `zh-Hans-CN-bauddha`, `zh-Hans-CN`, `zh-Hans`, `zh` and finally
+the default language. Locale matching ignores case and skips unavailable
+locales. Extension subtags such as `-u-nu-hani` are removed together.
+
+This order applies to each key, including nested keys, whether you use
+properties, `getString` or `formatString`. An empty string counts as a
+translation. The library logs missing translations when it needs the default
+language unless you set `logsEnabled: false`.
 
 #### Update / Overwrite Locale
 
@@ -250,8 +269,9 @@ options
 - getInterfaceLanguage() - to get the current device interface language (from
   Navigation.language in browsers, BCP-47,
   https://developer.mozilla.org/en-US/docs/Web/API/NavigatorLanguage/language)
-- getString(path) - get value from string path, returns error instead of throws
-  exception as with . notation
+- getString(path, language?, omitWarning?) - look up a dot-separated path in
+  the current or specified locale. Returns `null` if no translation is found.
+  Set `omitWarning` to `true` to silence this lookup.
 - formatString() - to format the passed string replacing its placeholders {n}
   with the other arguments strings. Can also be used with $ref{id} to reference
   another string
